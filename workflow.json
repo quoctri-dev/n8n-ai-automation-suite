@@ -1,0 +1,2543 @@
+{
+  "name": "AI Automation Suite — 3-in-1 Portfolio",
+  "nodes": [
+    {
+      "id": "b26ea053-e04e-4c26-997b-a8a1292e0681",
+      "name": "CS: Schedule Daily 9AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0 9 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "572c0c13-9932-4f9e-ae21-f3ac78d37fd0",
+      "name": "CS: Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "982d680b-daea-4cfd-aafa-1ce259eb335e",
+      "name": "CS: Read Content Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        250,
+        100
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "CONTENT_SUITE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Content Queue",
+          "mode": "name"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "PLACEHOLDER",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "id": "e620053c-e30e-461a-8155-a3f7cecf407a",
+      "name": "CS: Find Pending",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// Find first pending row and extract content_type + relevant fields\nconst items = $input.all();\nlet pending = null;\n\nfor (const item of items) {\n  const row = item.json;\n  if (row.status && row.status.toString().toLowerCase() === 'pending') {\n    pending = row;\n    break;\n  }\n}\n\nif (!pending) {\n  throw new Error('No pending content found in queue');\n}\n\nconst contentType = (pending.content_type || '').toLowerCase().trim();\nconst validTypes = ['blog', 'youtube', 'instagram'];\nif (!validTypes.includes(contentType)) {\n  throw new Error(`Invalid content_type: \"${contentType}\". Must be: ${validTypes.join(', ')}`);\n}\n\n// Validate required fields per type\nif (contentType === 'blog' && !pending.keyword) {\n  throw new Error('Blog content requires \"keyword\" field');\n}\nif (contentType === 'youtube' && !pending.youtube_url) {\n  throw new Error('YouTube content requires \"youtube_url\" field');\n}\nif (contentType === 'instagram' && !pending.topic) {\n  throw new Error('Instagram content requires \"topic\" field');\n}\n\nreturn [{\n  json: {\n    contentType,\n    keyword: pending.keyword || '',\n    youtube_url: pending.youtube_url || '',\n    topic: pending.topic || '',\n    style: pending.style || 'engaging',\n    niche: pending.niche || 'general',\n    tone: pending.tone || 'professional',\n    word_count: pending.word_count || 800,\n    row_number: pending.row_number || pending.ROW_NUMBER || 0\n  }\n}];",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "1b98249a-eca4-4a07-bece-3fa99ccae92a",
+      "name": "CS: Route by Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        750,
+        100
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.contentType }}",
+                    "rightValue": "blog",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "blog"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.contentType }}",
+                    "rightValue": "youtube",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "youtube"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.contentType }}",
+                    "rightValue": "instagram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "instagram"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build Gemini API request for blog generation\nconst keyword = $json.keyword;\nconst wordCount = $json.word_count || 800;\n\nconst prompt = `Write a comprehensive SEO blog post about \"${keyword}\".\nRequirements:\n- ${wordCount}+ words\n- Include H2 and H3 headings\n- Natural keyword placement\n- Engaging introduction and conclusion\n- Return as JSON: {\"title\": \"...\", \"meta_description\": \"...\", \"content\": \"...\"}`;\n\nconst body = {\n  contents: [{ parts: [{ text: prompt }] }],\n  generationConfig: { temperature: 0.7, maxOutputTokens: 4096 }\n};\nreturn [{ json: body }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        -100
+      ],
+      "id": "5966784d-74e5-4bcb-95c4-ec509a0f1fb6",
+      "name": "CS: Blog Prep Body"
+    },
+    {
+      "id": "e3e9a514-9d7f-402c-a9ae-0cb4d3cca5ae",
+      "name": "CS: Blog AI Router",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1250,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// === AI RESPONSE PARSER — Auto-detect provider ===\nconst response = $input.first().json;\nlet rawText = '';\nlet detectedProvider = 'unknown';\n\n// Auto-detect provider from response shape\nif (response.candidates && response.candidates[0]) {\n  // GEMINI\n  rawText = response.candidates[0].content.parts[0].text;\n  detectedProvider = 'gemini';\n} else if (response.content && response.content[0]) {\n  // CLAUDE\n  rawText = response.content[0].text;\n  detectedProvider = 'claude';\n} else if (response.choices && response.choices[0]) {\n  // OPENAI\n  rawText = response.choices[0].message.content;\n  detectedProvider = 'openai';\n}\n\nif (!rawText) {\n  throw new Error('AI returned empty response. Check API key and model availability.');\n}\n\n// === PARSE OUTPUT (provider-agnostic) ===\nconst text = rawText;\n\nconst titleMatch = text.match(/TITLE:\\s*(.+)/);\nconst metaMatch = text.match(/META:\\s*(.+)/);\nconst contentMatch = text.match(/CONTENT:\\s*([\\s\\S]*)/);\n\n// Lay keyword tu input truoc do (pass through tu Set Prompt)\nconst keyword = $('Set Prompt').first().json.keyword || '';\n\nreturn [{\n  json: {\n    title: titleMatch ? titleMatch[1].trim() : 'Untitled',\n    meta: metaMatch ? metaMatch[1].trim() : '',\n    content: contentMatch ? contentMatch[1].trim() : text,\n    keyword: keyword,\n    provider: detectedProvider\n  }\n}];"
+      },
+      "id": "3519b81c-9d0d-43ea-bb46-2e9d16bc225b",
+      "name": "CS: Blog Parse Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "post",
+        "title": "={{ $json.title }}",
+        "status": "draft",
+        "additionalFields": {
+          "content": "={{ $json.content }}"
+        }
+      },
+      "id": "67faecc5-401b-42f1-ae57-c1f0fb5018e3",
+      "name": "CS: Blog WP Publish",
+      "type": "n8n-nodes-base.wordpress",
+      "typeVersion": 1,
+      "position": [
+        1750,
+        -100
+      ],
+      "credentials": {
+        "wordpressApi": {
+          "id": "",
+          "name": "WordPress API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract YouTube video ID from URL\nconst url = $json.youtube_url;\nlet videoId = '';\n\nif (url.includes('youtu.be/')) {\n  videoId = url.split('youtu.be/')[1].split('?')[0];\n} else if (url.includes('v=')) {\n  videoId = url.split('v=')[1].split('&')[0];\n} else if (url.includes('/shorts/')) {\n  videoId = url.split('/shorts/')[1].split('?')[0];\n} else {\n  videoId = url;\n}\n\nreturn [{ json: { ...$json, videoId } }];"
+      },
+      "id": "852f667b-48f4-433a-aefd-c2eb31f0be62",
+      "name": "CS: YT Extract Video ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        100
+      ]
+    },
+    {
+      "id": "704a2d2e-7170-4303-9ec0-7d8eea22a9ac",
+      "name": "CS: YT Get Transcript",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1250,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/transcript/{{ $json.videoId }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "prompt",
+              "name": "prompt",
+              "value": "=You are a content repurposing expert. I'll give you a YouTube video transcript.\nCreate 3 pieces of content from it. Follow each format EXACTLY.\n\nTRANSCRIPT:\n\"\"\"\n{{ $json.transcript }}\n\"\"\"\n\nOUTPUT FORMAT (follow STRICTLY):\n\n===X_THREAD===\nWrite a Twitter/X thread (5-7 tweets). Rules:\n- Tweet 1: Hook — surprising insight or bold claim from the video\n- Tweets 2-5: Key points with specific details/numbers from the transcript\n- Tweet 6: Practical takeaway the reader can use TODAY\n- Last tweet: CTA — \"Follow for more [topic]\" + mention original video\n- Each tweet: max 280 chars, standalone readable\n- Use line breaks between tweets, number them 1/, 2/, etc.\n\n===LINKEDIN_POST===\nWrite a LinkedIn post (150-200 words). Rules:\n- Start with a hook line (question or bold statement)\n- 3-4 short paragraphs (2-3 sentences each)\n- Include 1 specific insight or number from the video\n- End with a question to drive comments\n- Professional but conversational tone\n- Add 3-5 relevant hashtags at the end\n\n===BLOG_INTRO===\nWrite a blog intro paragraph (80-120 words). Rules:\n- Hook the reader with the problem the video addresses\n- Briefly mention what the video covers\n- End with what the reader will learn\n- SEO-friendly, include the main topic naturally\n- Write in third person or second person (not first person)\n\n===VIDEO_TITLE===\nSuggest a catchy title for this content (max 70 chars).",
+              "type": "string"
+            },
+            {
+              "id": "video_id",
+              "name": "video_id",
+              "value": "={{ $json.video_id }}",
+              "type": "string"
+            },
+            {
+              "id": "youtube_url",
+              "name": "youtube_url",
+              "value": "={{ $('Extract Video ID').item.json.youtube_url }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6afbc84d-f9e2-495f-bd6f-84cd5179480d",
+      "name": "CS: YT Set Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1500,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Prep Content Body — Build Gemini API request ===\nconst prompt = $json.prompt;\n\nconst body = {\n  contents: [{ parts: [{ text: prompt }] }],\n  generationConfig: { temperature: 0.7, maxOutputTokens: 4096 }\n};\n\nreturn [{ json: body }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1750,
+        100
+      ],
+      "id": "aeea98d6-200c-4688-ada2-b844eb34506f",
+      "name": "CS: YT Prep Content Body"
+    },
+    {
+      "id": "9fcb8e07-35fe-41ba-b13e-30f497ae356d",
+      "name": "CS: YT AI Router",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// === AI RESPONSE PARSER — Auto-detect provider ===\nconst response = $input.first().json;\nlet extractText = '';\nlet detectedProvider = 'unknown';\n\nif (response.candidates && response.candidates[0]) {\n  extractText = response.candidates[0].content.parts[0].text;\n  detectedProvider = 'gemini';\n} else if (response.content && response.content[0]) {\n  extractText = response.content[0].text;\n  detectedProvider = 'claude';\n} else if (response.choices && response.choices[0]) {\n  extractText = response.choices[0].message.content;\n  detectedProvider = 'openai';\n}\n\n// === PARSE 3 FORMATS ===\nconst text = extractText;\n\nconst xMatch = text.match(/===X_THREAD===([\\s\\S]*?)===LINKEDIN_POST===/);\nconst xThread = xMatch ? xMatch[1].trim() : 'Parse error: X thread not found';\n\nconst liMatch = text.match(/===LINKEDIN_POST===([\\s\\S]*?)===BLOG_INTRO===/);\nconst linkedinPost = liMatch ? liMatch[1].trim() : 'Parse error: LinkedIn post not found';\n\nconst blogMatch = text.match(/===BLOG_INTRO===([\\s\\S]*?)===VIDEO_TITLE===/);\nconst blogIntro = blogMatch ? blogMatch[1].trim() : 'Parse error: blog intro not found';\n\nconst titleMatch = text.match(/===VIDEO_TITLE===([\\s\\S]*)/);\nconst videoTitle = titleMatch ? titleMatch[1].trim() : 'Untitled';\n\nreturn [{\n  json: {\n    video_title: videoTitle,\n    x_thread: xThread,\n    linkedin_post: linkedinPost,\n    blog_intro: blogIntro,\n    youtube_url: $input.first().json.youtube_url || '',\n    processed_date: new Date().toISOString().split('T')[0],\n    status: 'Done',\n    ai_provider: detectedProvider\n  }\n}];"
+      },
+      "id": "e1a79aed-7af7-45b8-ad4b-796801976516",
+      "name": "CS: YT Parse Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2250,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Prep Caption Body — Build Gemini API request ===\nconst data = $input.first().json;\n\nconst prompt = `You are an Instagram content expert. Create a post for the topic below.\n\nTopic: ${data.topic}\nStyle: ${data.style}\nNiche: ${data.niche}\n\nRESPOND IN THIS EXACT JSON FORMAT (no markdown, no code blocks):\n{\n  \"caption\": \"Your engaging caption here (150-300 characters). Include a call-to-action.\",\n  \"hashtags\": \"#tag1 #tag2 #tag3 ... (10-15 relevant hashtags)\",\n  \"image_search\": \"2-3 word search query for Unsplash image\"\n}\n\nRules:\n- Caption: engaging, emoji allowed, include CTA\n- Hashtags: mix popular + niche (10-15 tags)\n- image_search: simple English keywords for photo search\n- Output ONLY valid JSON, no other text`;\n\nconst body = {\n  contents: [{ parts: [{ text: prompt }] }],\n  generationConfig: { temperature: 0.7, maxOutputTokens: 4096 }\n};\n\nreturn [{ json: body }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        300
+      ],
+      "id": "7b89e91a-5b5b-4926-a95e-12c60cff507a",
+      "name": "CS: IG Prep Caption Body"
+    },
+    {
+      "id": "073d3d10-69bb-46c6-a6d6-15a16a4e882c",
+      "name": "CS: IG AI Router",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1250,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse AI response — Provider-Agnostic (auto-detect)\n// No comment toggling needed. Detects provider from response shape.\n// PROVIDER SWAP: Only change AI Generate Content node (URL + body + credential).\n\nconst response = $input.first().json;\nconst prevData = $('Find Pending Post').first().json;\n\nlet rawText = '';\nlet detectedProvider = 'unknown';\n\n// Auto-detect provider from response shape\nif (response.candidates && response.candidates[0]) {\n  // GEMINI\n  rawText = response.candidates[0].content.parts[0].text;\n  detectedProvider = 'gemini';\n} else if (response.content && response.content[0]) {\n  // CLAUDE\n  rawText = response.content[0].text;\n  detectedProvider = 'claude';\n} else if (response.choices && response.choices[0]) {\n  // OPENAI\n  rawText = response.choices[0].message.content;\n  detectedProvider = 'openai';\n}\n\nif (!rawText) {\n  throw new Error('AI returned empty response. Check API key and model availability.');\n}\n\n// Clean markdown code blocks if present\nrawText = rawText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n\n// Parse JSON\nlet parsed;\ntry {\n  parsed = JSON.parse(rawText);\n} catch (e) {\n  throw new Error(`AI response not valid JSON: ${rawText.substring(0, 200)}`);\n}\n\n// Validate required fields\nconst caption = (parsed.caption || '').trim();\nconst hashtags = (parsed.hashtags || '').trim();\nconst imageSearch = (parsed.image_search || prevData.topic).trim();\n\nif (!caption) {\n  throw new Error('AI did not generate a caption.');\n}\n\nreturn [{\n  json: {\n    ...prevData,\n    caption: caption,\n    hashtags: hashtags,\n    imageSearch: imageSearch,\n    fullCaption: caption + '\\n\\n' + hashtags,\n    provider: detectedProvider\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        300
+      ],
+      "id": "cf1d2f97-1ea9-4294-80e0-bf09286a7775",
+      "name": "CS: IG Parse Response"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.unsplash.com/search/photos?query={{ encodeURIComponent($json.imageSearch) }}&per_page=1&orientation=squarish",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept-Version",
+              "value": "v1"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1750,
+        300
+      ],
+      "id": "e31ab0ff-afeb-427e-8c47-2886d257b942",
+      "name": "CS: IG Fetch Unsplash",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PLACEHOLDER",
+          "name": "Unsplash API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract image URL from Unsplash response\nconst response = $input.first().json;\nconst prevData = $('Parse AI Response').first().json;\n\nlet imageUrl = '';\nlet imageCredit = '';\n\ntry {\n  const photo = response.results[0];\n  imageUrl = photo.urls.regular; // 1080px wide — good for IG\n  imageCredit = `Photo by ${photo.user.name} on Unsplash`;\n} catch (e) {\n  // Fallback: no image found\n  imageUrl = '';\n  imageCredit = 'No image found';\n}\n\nreturn [{\n  json: {\n    ...prevData,\n    imageUrl: imageUrl,\n    imageCredit: imageCredit\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        300
+      ],
+      "id": "4a8dedda-d582-4bd0-aaf9-56e2dc33430c",
+      "name": "CS: IG Parse Image"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ═══════════════════════════════════════════════════════════\n// MOCK: Instagram Publish (simulates IG Graph API)\n// ═══════════════════════════════════════════════════════════\n// This node SIMULATES the 2-step Instagram publish process.\n// When Meta Developer App is approved, REPLACE this node with\n// 2 HTTP Request nodes:\n//\n// STEP 1 — Create Media Container:\n//   POST https://graph.instagram.com/{IG_USER_ID}/media\n//   Body: { image_url, caption, access_token }\n//   → Returns: { id: \"container_id\" }\n//\n// STEP 2 — Publish Container (after 10s wait):\n//   POST https://graph.instagram.com/{IG_USER_ID}/media_publish\n//   Body: { creation_id: container_id, access_token }\n//   → Returns: { id: \"media_id\" }\n//\n// CREDENTIALS NEEDED:\n//   - IG_USER_ID: from GET /me?fields=user_id (after OAuth)\n//   - ACCESS_TOKEN: 60-day long-lived token\n//   - Permissions: instagram_business_basic + instagram_business_content_publish\n//\n// See README.md \"Going Live\" section for full swap instructions.\n// ═══════════════════════════════════════════════════════════\n\nconst data = $input.first().json;\n\n// Simulate successful publish\nconst mockMediaId = 'mock_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);\nconst mockPermalink = 'https://www.instagram.com/p/MOCK_' + mockMediaId.substr(5, 11) + '/';\n\nreturn [{\n  json: {\n    ...data,\n    published: true,\n    mode: 'MOCK',\n    mediaId: mockMediaId,\n    permalink: mockPermalink,\n    publishedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2250,
+        300
+      ],
+      "id": "d130e4bc-657b-4ee2-8ee4-05c43639d601",
+      "name": "CS: IG [MOCK] Publish"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Rename fields to match exact Google Sheet column names\n// Map Automatically requires field names = column headers (case-sensitive)\nconst data = $input.first().json;\n\nreturn [{\n  json: {\n    Topic: data.topic,\n    Niche: data.niche,\n    Style: data.style,\n    Status: data.mode === 'MOCK' ? 'mock_published' : 'published',\n    Caption: data.fullCaption,\n    Image_URL: data.imageUrl,\n    Image_Credit: data.imageCredit,\n    Permalink: data.permalink,\n    Published_At: data.publishedAt,\n    AI_Provider: data.provider\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2500,
+        300
+      ],
+      "id": "9acd80c5-1f91-4665-a5cb-8034673461de",
+      "name": "CS: IG Rename Fields"
+    },
+    {
+      "id": "c71cb70f-1d35-47f5-92e8-3588871ccbee",
+      "name": "CS: Update Sheet Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2750,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// Unified status updater for all content types\nconst data = $input.first().json;\nconst contentType = data.contentType || data.content_type || 'unknown';\n\nconst updateFields = {\n  status: 'done',\n  ai_provider: data.provider || data.ai_provider || data.detectedProvider || 'gemini',\n  processed_at: new Date().toISOString()\n};\n\nif (contentType === 'blog') {\n  updateFields.output = data.title || 'Blog published';\n} else if (contentType === 'youtube') {\n  updateFields.output = (data.video_title || data.VIDEO_TITLE || 'Content repurposed').substring(0, 100);\n} else if (contentType === 'instagram') {\n  updateFields.output = data.permalink || data.media_id || 'IG published';\n}\n\nreturn [{ json: updateFields }];",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "9c1700b1-220e-49e5-a8eb-8f0d2c967a37",
+      "name": "CS: Write Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3000,
+        100
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "CONTENT_SUITE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Content Queue",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "PLACEHOLDER",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "id": "3229d85f-9495-4906-ab5a-6507347530d9",
+      "name": "CS: Header",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -350,
+        -180
+      ],
+      "parameters": {
+        "content": "## Content Suite\\nBlog + YouTube + Instagram — AI content factory with Google Sheets CMS.\\nSwap AI provider: change HTTP URL + credential.",
+        "width": 500,
+        "height": 100,
+        "color": 4
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "classify-lead",
+        "responseMode": "responseNode",
+        "options": {},
+        "authentication": "headerAuth"
+      },
+      "id": "b3c28d20-0127-4a7b-a4a2-d907d3cf194f",
+      "name": "CE: Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        250,
+        1100
+      ],
+      "webhookId": "lead-classifier-webhook",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Webhook Auth P4"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const data = $input.item.json.body || $input.item.json;\nconst { name, email, message, company, source } = data;\n\nif (!name || !email || !message) {\n  throw new Error('Missing required fields: name, email, and message are required');\n}\n\nreturn {\n  name: name.trim(),\n  email: email.trim().toLowerCase(),\n  company: (company || 'Not specified').trim(),\n  message: message.trim(),\n  source: source || 'unknown'\n};"
+      },
+      "id": "beaadfef-7031-45c9-b195-1881fd59a595",
+      "name": "CE: Input Validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        1100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "787b5030-74e0-4d60-be53-e551dbe898cb",
+      "name": "CE: AI Classify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        970,
+        1100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Anthropic Claude API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// === AI RESPONSE PARSER — Auto-detect provider ===\nconst response = $input.first().json;\nlet raw = '';\nlet detectedProvider = 'unknown';\n\n// Auto-detect provider from response shape\nif (response.candidates && response.candidates[0]) {\n  // GEMINI\n  raw = response.candidates[0].content.parts[0].text;\n  detectedProvider = 'gemini';\n} else if (response.content && response.content[0]) {\n  // CLAUDE\n  raw = response.content[0].text;\n  detectedProvider = 'claude';\n} else if (response.choices && response.choices[0]) {\n  // OPENAI\n  raw = response.choices[0].message.content;\n  detectedProvider = 'openai';\n}\n\nif (!raw) {\n  throw new Error('AI returned empty response. Check API key and model availability.');\n}\n\n// Strip markdown code blocks if present\nraw = raw.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n\nlet parsed;\ntry {\n  parsed = JSON.parse(raw);\n} catch (e) {\n  parsed = {\n    category: \"WARM\",\n    score: 5,\n    summary: \"Parse error - defaulted to WARM\",\n    suggested_action: \"Manual review needed\"\n  };\n}\n\nconst validCategories = [\"HOT\", \"WARM\", \"COLD\"];\nif (!validCategories.includes(parsed.category)) {\n  parsed.category = \"WARM\";\n}\nparsed.score = Math.max(1, Math.min(10, parseInt(parsed.score) || 5));\n\nreturn [{\n  json: {\n    ...parsed,\n    name: $('Input Validation').first().json.name,\n    email: $('Input Validation').first().json.email,\n    company: $('Input Validation').first().json.company,\n    message: $('Input Validation').first().json.message,\n    source: $('Input Validation').first().json.source,\n    classified_at: new Date().toISOString(),\n    provider: detectedProvider\n  }\n}];"
+      },
+      "id": "f060a40e-ab12-4192-9da0-23a5ecbdd3ad",
+      "name": "CE: Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        1100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "YOUR_DATABASE_ID",
+          "mode": "id"
+        },
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Name|title",
+              "title": "={{ $json.name }}"
+            },
+            {
+              "key": "Email|email",
+              "emailValue": "={{ $json.email }}"
+            },
+            {
+              "key": "Company|rich_text",
+              "richTextValue": "={{ $json.company }}"
+            },
+            {
+              "key": "Category|multi_select",
+              "multiSelectValue": "={{ $json.category }}"
+            },
+            {
+              "key": "Score|number",
+              "numberValue": "={{ $json.score }}"
+            },
+            {
+              "key": "Source|multi_select",
+              "multiSelectValue": "={{ $json.source }}"
+            },
+            {
+              "key": "AI Summary|rich_text",
+              "richTextValue": "={{ $json.summary }}"
+            },
+            {
+              "key": "Action|rich_text",
+              "richTextValue": "={{ $json.suggested_action }}"
+            },
+            {
+              "key": "Message|rich_text",
+              "richTextValue": "={{ $json.message }}"
+            },
+            {
+              "key": "Date|rich_text",
+              "richTextValue": "={{ $json.classified_at }}"
+            },
+            {
+              "key": "Status|multi_select",
+              "multiSelectValue": "New"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "eeb06b16-c177-4b75-94d3-ac4dfa0e0e7d",
+      "name": "CE: Save to Notion",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        1500,
+        1100
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'classified', category: $('Parse AI Response').item.json.category, score: $('Parse AI Response').item.json.score, summary: $('Parse AI Response').item.json.summary, saved_to_notion: true }) }}",
+        "options": {}
+      },
+      "id": "1c8c3502-d27b-44b9-ade4-3800d2e70d91",
+      "name": "CE: Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1750,
+        1100
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "HOT",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputLabel": "HOT"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "WARM",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputLabel": "WARM"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": ""
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "COLD",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputLabel": "COLD"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "c6503d38-1b68-46fc-bb62-f1720739adcd",
+      "name": "CE: Route by Category",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1250,
+        1100
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "your-email@gmail.com",
+        "subject": "=🔥 Hot Lead: {{ $json.name }} from {{ $json.company }} (Score: {{ $json.score }})",
+        "emailType": "html",
+        "message": "<h2>🔥 New Hot Lead Detected</h2>\n<table style=\"border-collapse:collapse; font-family:Arial,sans-serif;\">\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Name</td><td>{{ $json.name }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Email</td><td>{{ $json.email }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Company</td><td>{{ $json.company }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Score</td><td>{{ $json.score }}/10</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Summary</td><td>{{ $json.summary }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Next Action</td><td>{{ $json.suggested_action }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Message</td><td>{{ $json.message }}</td></tr>\n</table>\n<p style=\"color:#666; font-size:12px;\">Classified by AI Lead Classifier at {{ $json.classified_at }}</p>",
+        "options": {}
+      },
+      "id": "eb83d732-00ea-4e73-bb0f-98dd607ff2a3",
+      "name": "CE: Gmail Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1500,
+        880
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Prep Classify Body — Build Claude API request ===\nconst data = $input.first().json;\n\nconst prompt = `You are a lead classifier for a B2B AI automation agency.\n\nClassify this lead as HOT, WARM, or COLD.\n\nScoring criteria:\n- HOT (8-10): Has budget + timeline + clear need for AI/automation\n- WARM (4-7): Shows interest but missing budget/timeline/specifics\n- COLD (1-3): Vague, no company, generic email, no clear need\n\nLead data:\nName: ${data.name}\nEmail: ${data.email}\nCompany: ${data.company}\nMessage: ${data.message}\nSource: ${data.source}\n\nRespond with ONLY a JSON object (no markdown, no code blocks):\n{\"category\": \"HOT or WARM or COLD\", \"score\": <number 1-10>, \"summary\": \"<1 sentence reason>\", \"suggested_action\": \"<what to do next>\"}`;\n\nconst body = {\n  model: 'claude-haiku-4-5-20251001',\n  max_tokens: 300,\n  messages: [{ role: 'user', content: prompt }]\n};\n\nreturn [{ json: body }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        750,
+        1100
+      ],
+      "id": "15900a9e-ce92-41a6-b8e9-0aa1e510ffc7",
+      "name": "CE: Prep Classify Body"
+    },
+    {
+      "parameters": {
+        "event": "sms"
+      },
+      "type": "n8n-nodes-base.twilioTrigger",
+      "typeVersion": 1,
+      "position": [
+        250,
+        1500
+      ],
+      "id": "5eb665bc-0187-4069-bf1b-9c9983761f5c",
+      "name": "CE: SMS Received",
+      "webhookId": "sms-assistant",
+      "credentials": {
+        "twilioApi": {
+          "id": "PLACEHOLDER",
+          "name": "Twilio"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Twilio webhook payload\nconst incoming = $input.first().json;\n\n// Extract key fields\nconst senderPhone = incoming.From || incoming.from || '';\nconst messageBody = (incoming.Body || incoming.body || '').trim();\nconst twilioNumber = incoming.To || incoming.to || '';\nconst messageSid = incoming.MessageSid || incoming.messageSid || '';\n\n// Clean phone number (remove spaces, ensure + prefix)\nconst cleanPhone = senderPhone.replace(/\\s/g, '');\n\n// Validate required fields\nif (!cleanPhone || !messageBody) {\n  throw new Error(`Missing required fields: phone=${cleanPhone}, body=${messageBody}`);\n}\n\nreturn [{\n  json: {\n    senderPhone: cleanPhone,\n    messageBody: messageBody,\n    twilioNumber: twilioNumber,\n    messageSid: messageSid,\n    receivedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        1500
+      ],
+      "id": "b04d6906-7574-4b40-b971-67d5cc3188e9",
+      "name": "CE: Parse Incoming"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "sheetName": "SMS Assistant Memory",
+        "returnAll": true,
+        "filters": {
+          "column": "Phone",
+          "value": "={{ $json.senderPhone }}"
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "rangeDefinition": "detectAutomatically"
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        580,
+        1500
+      ],
+      "id": "5489ba34-f7a2-41ae-ab2b-1af6ab6a9bf1",
+      "name": "CE: Fetch Conversation History",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "PLACEHOLDER",
+          "name": "Google Sheets Trigger account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build AI prompt with conversation history\nconst parseData = $('Parse Incoming').first().json;\nconst historyRows = $('Fetch Conversation History').all();\n\n// Build conversation history string (last 10 messages)\nlet conversationHistory = '';\nif (historyRows.length > 0) {\n  // Sort by timestamp, take last 10\n  const sorted = historyRows\n    .map(r => r.json)\n    .sort((a, b) => new Date(a.Timestamp) - new Date(b.Timestamp))\n    .slice(-10);\n  \n  conversationHistory = sorted\n    .map(msg => `${msg.Role}: ${msg.Message}`)\n    .join('\\n');\n}\n\n// System prompt\nconst systemPrompt = `You are a helpful, friendly SMS assistant for a small business. \nRules:\n- Keep replies SHORT (under 160 characters when possible, max 320 characters)\n- Be conversational, warm, and helpful\n- If asked about services, provide general helpful info\n- Remember context from the conversation history below\n- If no history, greet the user warmly`;\n\n// Build full prompt\nlet fullPrompt = systemPrompt + '\\n\\n';\nif (conversationHistory) {\n  fullPrompt += 'CONVERSATION HISTORY:\\n' + conversationHistory + '\\n\\n';\n} else {\n  fullPrompt += 'This is a NEW conversation (no history).\\n\\n';\n}\nfullPrompt += 'USER MESSAGE: ' + parseData.messageBody;\n\nreturn [{\n  json: {\n    ...parseData,\n    fullPrompt: fullPrompt,\n    historyCount: historyRows.length,\n    isNewConversation: historyRows.length === 0\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        1500
+      ],
+      "id": "ff2e14ca-9596-41d9-8d83-845dc57ecf07",
+      "name": "CE: Build Context Prompt"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Rate limit: max 20 messages per phone per day\nconst data = $json;\nconst historyCount = data.historyCount || 0;\n\n// Count today's messages from history\nconst today = new Date().toISOString().split('T')[0];\nconst allHistory = $('Fetch Conversation History').all();\nconst todayCount = allHistory.filter(row => {\n  const ts = row.json.Timestamp || '';\n  return ts.startsWith(today) && row.json.Role === 'user';\n}).length;\n\nconst MAX_DAILY = 20;\n\nif (todayCount >= MAX_DAILY) {\n  // Rate limited — send polite message instead of AI call\n  return [{\n    json: {\n      ...data,\n      rateLimited: true,\n      aiReply: 'You have reached the daily message limit (20). Please try again tomorrow!',\n      repliedAt: new Date().toISOString()\n    }\n  }];\n}\n\n// Not rate limited — proceed to AI\nreturn [{\n  json: {\n    ...data,\n    rateLimited: false\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        910,
+        1500
+      ],
+      "id": "d4008446-2bba-4816-bf4f-888983ec18e3",
+      "name": "CE: Rate Limit Check"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.rateLimited }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        1500
+      ],
+      "id": "782c4ee0-597c-4b9c-9317-389879941446",
+      "name": "CE: Rate Limited?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1460,
+        1600
+      ],
+      "id": "ca1f0fa3-489d-488e-8341-7df7069f762a",
+      "name": "CE: AI Generate Reply",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PLACEHOLDER",
+          "name": "Anthropic Claude API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// === AI RESPONSE PARSER — Auto-detect provider ===\nconst response = $input.first().json;\nconst prevData = $('Parse Incoming').first().json;\n\nlet replyText = '';\nlet detectedProvider = 'unknown';\n\n// Auto-detect provider from response shape\nif (response.candidates && response.candidates[0]) {\n  // GEMINI\n  replyText = response.candidates[0].content.parts[0].text;\n  detectedProvider = 'gemini';\n} else if (response.content && response.content[0]) {\n  // CLAUDE\n  replyText = response.content[0].text;\n  detectedProvider = 'claude';\n} else if (response.choices && response.choices[0]) {\n  // OPENAI\n  replyText = response.choices[0].message.content;\n  detectedProvider = 'openai';\n}\n\nif (!replyText || replyText.trim() === '') {\n  replyText = 'Sorry, I could not process your message. Please try again.';\n}\nif (replyText.length > 320) {\n  replyText = replyText.substring(0, 317) + '...';\n}\n\nreturn [{\n  json: {\n    ...prevData,\n    aiReply: replyText.trim(),\n    provider: detectedProvider,\n    repliedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        1600
+      ],
+      "id": "2ec3d289-9c68-4c06-be59-db269797cd94",
+      "name": "CE: Parse AI Reply"
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "={{ $('Parse Incoming').first().json.twilioNumber }}",
+        "to": "={{ $json.senderPhone }}",
+        "message": "={{ $json.aiReply }}"
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        1500
+      ],
+      "id": "aeba174d-bd9f-416f-ac12-f994527bcb13",
+      "name": "CE: Send SMS Reply",
+      "credentials": {
+        "twilioApi": {
+          "id": "PLACEHOLDER",
+          "name": "Twilio"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare 2 rows for conversation log\n// Handle both normal flow (via Parse AI Reply) and rate-limited flow (via Rate Limit Check)\nlet data;\ntry {\n  data = $('Parse AI Reply').first().json;\n} catch (e) {\n  data = $('Rate Limit Check').first().json;\n}\n\nconst userRow = {\n  Phone: data.senderPhone,\n  Role: 'user',\n  Message: data.messageBody,\n  Timestamp: data.receivedAt\n};\n\nconst assistantRow = {\n  Phone: data.senderPhone,\n  Role: 'assistant',\n  Message: data.aiReply,\n  Timestamp: data.repliedAt\n};\n\nreturn [\n  { json: userRow },\n  { json: assistantRow }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        1500
+      ],
+      "id": "ebde1a3f-310b-469d-8478-0fade2ef0a9e",
+      "name": "CE: Prepare Log Entries"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetName": "SMS Assistant Memory",
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2120,
+        1500
+      ],
+      "id": "bd0ad0d4-e3e4-45b5-86d4-0d22f7ccb21a",
+      "name": "CE: Log Conversation",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "PLACEHOLDER",
+          "name": "Google Sheets Trigger account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// === Prep Reply Body — Build Claude API request ===\nconst prompt = $('Build Context Prompt').first().json.fullPrompt;\n\nconst body = {\n  model: 'claude-haiku-4-5-20251001',\n  max_tokens: 300,\n  messages: [{ role: 'user', content: prompt }]\n};\n\nreturn [{ json: body }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        1600
+      ],
+      "id": "39d3cc6b-05ef-4869-911b-18ae74f5dd2d",
+      "name": "CE: Prep Reply Body"
+    },
+    {
+      "id": "f66c572e-5fdd-4529-8df4-7faac92da0af",
+      "name": "CE: Header",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -350,
+        600
+      ],
+      "parameters": {
+        "content": "## Customer Engine\\nLead Classifier (Webhook) + SMS AI Assistant (Twilio).\\nSwap AI: change HTTP URL + credential.",
+        "width": 500,
+        "height": 100,
+        "color": 1
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9,
+              "triggerAtDay": 1
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        250,
+        2000
+      ],
+      "id": "f7222b36-897d-43a9-8d28-87a39e7b649a",
+      "name": "MA: Weekly Monday 9AM"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        250,
+        2200
+      ],
+      "id": "e4f425d2-cd42-4b62-8cd4-a4d10287bf84",
+      "name": "MA: Manual Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "sheetName": "Campaign Queue",
+        "returnAll": true,
+        "filters": {},
+        "options": {
+          "dataLocationOnSheet": {
+            "rangeDefinition": "detectAutomatically"
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        470,
+        2000
+      ],
+      "id": "32e1fc0f-ec8a-4e05-8038-08101f5a2205",
+      "name": "MA: Read Campaign Queue",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "PLACEHOLDER",
+          "name": "Google Sheets Trigger account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Find first brief with status = 'pending'\nconst rows = $input.all();\nlet brief = null;\n\nfor (let i = 0; i < rows.length; i++) {\n  const status = (rows[i].json.status || '').toLowerCase().trim();\n  if (status === 'pending') {\n    brief = rows[i].json;\n    break;\n  }\n}\n\nif (!brief) return [];\n\nconst product = (brief.product || '').trim();\nconst goal = (brief.goal || '').trim();\nconst audience = (brief.audience || '').trim();\nconst budget = (brief.budget || '').trim();\nconst notes = (brief.notes || '').trim();\n\nif (!product || !goal) {\n  throw new Error('Brief missing required fields: product and goal');\n}\n\nreturn [{\n  json: {\n    product, goal, audience, budget, notes,\n    brief_id: product.toLowerCase().replace(/\\s+/g, '-'),\n    submitted_at: brief.submitted_at || new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        690,
+        2000
+      ],
+      "id": "6dbe46a5-9e2d-476a-8b33-19b30f9030c2",
+      "name": "MA: Find Pending Brief"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== SWAP POINTS =====\n// MODEL: Change line below to swap AI model\n//   Test:  claude-haiku-4-5-20251001\n//   Prod:  claude-sonnet-4-6\n//   Premium: claude-opus-4-6\n// PROVIDER: To swap OpenAI/Gemini → change URL+body in HTTP node + body format here\n// =======================\n\nconst brief = $input.first().json;\n\nconst body = {\n  model: 'claude-haiku-4-5-20251001',\n  max_tokens: 2048,\n  tools: [{\n    name: 'campaign_strategy',\n    description: 'Output the campaign strategy analysis with angle, audience, tone, and key message',\n    input_schema: {\n      type: 'object',\n      properties: {\n        campaign_angle: { type: 'string', description: 'Main hook/angle for the campaign' },\n        target_audience: { type: 'string', description: 'Specific target audience with demographics' },\n        tone: { type: 'string', description: 'Brand tone: professional, casual, bold, playful, etc.' },\n        key_message: { type: 'string', description: 'Core campaign message in one sentence' },\n        platforms: { type: 'array', items: { type: 'string' }, description: 'Recommended platforms' }\n      },\n      required: ['campaign_angle', 'target_audience', 'tone', 'key_message', 'platforms']\n    }\n  }],\n  tool_choice: { type: 'tool', name: 'campaign_strategy' },\n  messages: [{\n    role: 'user',\n    content: `You are a senior marketing strategist. Analyze this brief and create a campaign strategy.\n\nProduct: ${brief.product}\nGoal: ${brief.goal}\nAudience: ${brief.audience}\nBudget: ${brief.budget}\nNotes: ${brief.notes}\n\nUse the campaign_strategy tool to output your analysis.`\n  }]\n};\n\nreturn [{ json: body }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        910,
+        2000
+      ],
+      "id": "bc27974b-749e-433e-839c-4ae0c8ae89f3",
+      "name": "MA: Prep Strategist Body"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        2000
+      ],
+      "id": "b8b3bd83-7eb2-4644-b2bc-1a04bb79c800",
+      "name": "MA: Agent 1 - Strategist",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PLACEHOLDER",
+          "name": "Anthropic Claude API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Claude tool_use response (auto-detect provider)\nconst response = $input.first().json;\nconst briefData = $('Find Pending Brief').first().json;\nlet strategy = {};\nlet provider = 'unknown';\n\n// Claude tool_use\nif (response.content && Array.isArray(response.content)) {\n  const toolUse = response.content.find(c => c.type === 'tool_use');\n  if (toolUse) {\n    strategy = toolUse.input;\n    provider = 'claude';\n  } else if (response.content[0] && response.content[0].text) {\n    strategy = JSON.parse(response.content[0].text);\n    provider = 'claude';\n  }\n}\n// OpenAI function calling\nelse if (response.choices && response.choices[0]) {\n  const tc = response.choices[0].message.tool_calls;\n  if (tc && tc[0]) {\n    strategy = JSON.parse(tc[0].function.arguments);\n  } else {\n    strategy = JSON.parse(response.choices[0].message.content);\n  }\n  provider = 'openai';\n}\n// Gemini\nelse if (response.candidates && response.candidates[0]) {\n  const parts = response.candidates[0].content.parts;\n  const fc = parts.find(p => p.functionCall);\n  if (fc) {\n    strategy = fc.functionCall.args;\n  } else {\n    strategy = JSON.parse(parts[0].text);\n  }\n  provider = 'gemini';\n}\n\nif (!strategy.campaign_angle) {\n  throw new Error('Strategy agent returned invalid output: ' + JSON.stringify(response).substring(0, 200));\n}\n\nreturn [{\n  json: {\n    ...briefData,\n    strategy,\n    provider\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1350,
+        2000
+      ],
+      "id": "7d236524-ec3b-4f5d-87b2-82e3ddb783c4",
+      "name": "MA: Parse Strategy"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== SWAP: model line below =====\nconst data = $input.first().json;\n\nconst body = {\n  model: 'claude-haiku-4-5-20251001',\n  max_tokens: 3000,\n  tools: [{\n    name: 'ad_copy_variants',\n    description: 'Generate 3 ad copy variants for A/B testing',\n    input_schema: {\n      type: 'object',\n      properties: {\n        variant_a: { type: 'object', properties: { headline: { type: 'string' }, body: { type: 'string' }, cta: { type: 'string' } }, required: ['headline', 'body', 'cta'] },\n        variant_b: { type: 'object', properties: { headline: { type: 'string' }, body: { type: 'string' }, cta: { type: 'string' } }, required: ['headline', 'body', 'cta'] },\n        variant_c: { type: 'object', properties: { headline: { type: 'string' }, body: { type: 'string' }, cta: { type: 'string' } }, required: ['headline', 'body', 'cta'] }\n      },\n      required: ['variant_a', 'variant_b', 'variant_c']\n    }\n  }],\n  tool_choice: { type: 'tool', name: 'ad_copy_variants' },\n  messages: [{\n    role: 'user',\n    content: `You are an expert copywriter. Create 3 ad copy variants (A/B/C) for this campaign.\n\nProduct: ${data.product}\nCampaign Angle: ${data.strategy.campaign_angle}\nTarget Audience: ${data.strategy.target_audience}\nTone: ${data.strategy.tone}\nKey Message: ${data.strategy.key_message}\n\nEach variant needs: headline (max 60 chars), body (max 200 chars), CTA (max 30 chars).\nVariant A = safe, Variant B = bold, Variant C = emotional.\nUse the ad_copy_variants tool.`\n  }]\n};\n\nreturn [{ json: body }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1570,
+        1900
+      ],
+      "id": "00ab7327-47d1-40af-9d0e-7b493ddf8946",
+      "name": "MA: Prep Copywriter Body"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1790,
+        1900
+      ],
+      "id": "d0592e16-3ced-4cd6-bdb7-d4d237ba9a47",
+      "name": "MA: Agent 2 - Copywriter",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PLACEHOLDER",
+          "name": "Anthropic Claude API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse copywriter tool_use response (auto-detect provider)\nconst response = $input.first().json;\nlet adCopy = {};\n\nif (response.content && Array.isArray(response.content)) {\n  const toolUse = response.content.find(c => c.type === 'tool_use');\n  if (toolUse) adCopy = toolUse.input;\n} else if (response.choices && response.choices[0]) {\n  const tc = response.choices[0].message.tool_calls;\n  adCopy = tc ? JSON.parse(tc[0].function.arguments) : JSON.parse(response.choices[0].message.content);\n} else if (response.candidates && response.candidates[0]) {\n  const parts = response.candidates[0].content.parts;\n  const fc = parts.find(p => p.functionCall);\n  adCopy = fc ? fc.functionCall.args : JSON.parse(parts[0].text);\n}\n\nreturn [{ json: { agentType: 'copywriter', adCopy } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2010,
+        1900
+      ],
+      "id": "1765ae9c-896e-4ff5-b215-a26740ca632b",
+      "name": "MA: Parse Ad Copy"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== SWAP: model line below =====\nconst data = $input.first().json;\n\nconst body = {\n  model: 'claude-haiku-4-5-20251001',\n  max_tokens: 3000,\n  tools: [{\n    name: 'email_sequence',\n    description: 'Generate a 3-email nurture sequence',\n    input_schema: {\n      type: 'object',\n      properties: {\n        email_1_intro: { type: 'object', properties: { subject: { type: 'string' }, body: { type: 'string' } }, required: ['subject', 'body'] },\n        email_2_value: { type: 'object', properties: { subject: { type: 'string' }, body: { type: 'string' } }, required: ['subject', 'body'] },\n        email_3_close: { type: 'object', properties: { subject: { type: 'string' }, body: { type: 'string' } }, required: ['subject', 'body'] }\n      },\n      required: ['email_1_intro', 'email_2_value', 'email_3_close']\n    }\n  }],\n  tool_choice: { type: 'tool', name: 'email_sequence' },\n  messages: [{\n    role: 'user',\n    content: `You are an email marketing expert. Create a 3-email nurture sequence for this campaign.\n\nProduct: ${data.product}\nCampaign Angle: ${data.strategy.campaign_angle}\nTarget Audience: ${data.strategy.target_audience}\nTone: ${data.strategy.tone}\nKey Message: ${data.strategy.key_message}\n\nEmail 1 (Intro): Build curiosity, introduce the problem.\nEmail 2 (Value): Show solution with proof/data.\nEmail 3 (Close): Strong CTA with urgency.\n\nEach email: subject (max 60 chars) + body (150-250 words).\nUse the email_sequence tool.`\n  }]\n};\n\nreturn [{ json: body }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1570,
+        2150
+      ],
+      "id": "3e84a6c9-d9f3-4c61-a752-7a4f2922baa9",
+      "name": "MA: Prep Email Body"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1790,
+        2150
+      ],
+      "id": "32086c70-0831-4ab7-8f11-861645581a78",
+      "name": "MA: Agent 3 - Email Writer",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PLACEHOLDER",
+          "name": "Anthropic Claude API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse email writer tool_use response (auto-detect provider)\nconst response = $input.first().json;\nlet emails = {};\n\nif (response.content && Array.isArray(response.content)) {\n  const toolUse = response.content.find(c => c.type === 'tool_use');\n  if (toolUse) emails = toolUse.input;\n} else if (response.choices && response.choices[0]) {\n  const tc = response.choices[0].message.tool_calls;\n  emails = tc ? JSON.parse(tc[0].function.arguments) : JSON.parse(response.choices[0].message.content);\n} else if (response.candidates && response.candidates[0]) {\n  const parts = response.candidates[0].content.parts;\n  const fc = parts.find(p => p.functionCall);\n  emails = fc ? fc.functionCall.args : JSON.parse(parts[0].text);\n}\n\nreturn [{ json: { agentType: 'email_writer', emails } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2010,
+        2150
+      ],
+      "id": "dc3f7ce9-79b1-4885-aa3b-aa71d68af8c8",
+      "name": "MA: Parse Emails"
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        2230,
+        2000
+      ],
+      "id": "88ba73d3-b5fd-4250-a24a-515ca85d1f65",
+      "name": "MA: Merge Agent Outputs"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Combine all agent outputs into review package\nconst items = $input.all();\nconst briefData = $('Parse Strategy').first().json;\n\nconst copyItem = items.find(i => i.json.agentType === 'copywriter');\nconst emailItem = items.find(i => i.json.agentType === 'email_writer');\n\nconst adCopy = copyItem ? copyItem.json.adCopy : {};\nconst emails = emailItem ? emailItem.json.emails : {};\n\nconst reviewSummary = [\n  '=== CAMPAIGN REVIEW PACKAGE ===',\n  '',\n  `Product: ${briefData.product}`,\n  `Goal: ${briefData.goal}`,\n  '',\n  '--- STRATEGY (Agent 1) ---',\n  `Angle: ${briefData.strategy.campaign_angle}`,\n  `Audience: ${briefData.strategy.target_audience}`,\n  `Tone: ${briefData.strategy.tone}`,\n  `Key Message: ${briefData.strategy.key_message}`,\n  '',\n  '--- AD COPY (Agent 2) — 3 Variants ---',\n  `A: ${adCopy.variant_a?.headline || 'N/A'}`,\n  `B: ${adCopy.variant_b?.headline || 'N/A'}`,\n  `C: ${adCopy.variant_c?.headline || 'N/A'}`,\n  '',\n  '--- EMAIL SEQUENCE (Agent 3) — 3 Emails ---',\n  `E1: ${emails.email_1_intro?.subject || 'N/A'}`,\n  `E2: ${emails.email_2_value?.subject || 'N/A'}`,\n  `E3: ${emails.email_3_close?.subject || 'N/A'}`,\n  '',\n  '=== APPROVE OR REJECT VIA WEBHOOK ==='\n].join('\\n');\n\nreturn [{\n  json: {\n    ...briefData,\n    adCopy,\n    emails,\n    reviewSummary,\n    review_status: 'pending_review',\n    generated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2450,
+        2000
+      ],
+      "id": "6f5d2825-71fe-4892-b9a5-3d4873cc67fb",
+      "name": "MA: Build Review Package"
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2670,
+        2000
+      ],
+      "id": "39175d47-5159-4652-8f14-e5eb0ec6e1b4",
+      "name": "MA: Wait for Approval"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": ""
+          },
+          "conditions": [
+            {
+              "id": "condition-approved",
+              "leftValue": "={{ $json.query.approved }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2890,
+        2000
+      ],
+      "id": "86896b54-0aa6-4c9b-b015-2dc766582bb0",
+      "name": "MA: Route Decision"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format approved campaign output\nconst reviewData = $('Build Review Package').first().json;\nconst approvalData = $('Wait for Approval').first().json;\n\nreturn [{\n  json: {\n    product: reviewData.product,\n    goal: reviewData.goal,\n    status: 'approved',\n    strategy_angle: reviewData.strategy.campaign_angle,\n    strategy_audience: reviewData.strategy.target_audience,\n    strategy_tone: reviewData.strategy.tone,\n    strategy_message: reviewData.strategy.key_message,\n    ad_variant_a: reviewData.adCopy.variant_a ? `${reviewData.adCopy.variant_a.headline} | ${reviewData.adCopy.variant_a.body} | ${reviewData.adCopy.variant_a.cta}` : '',\n    ad_variant_b: reviewData.adCopy.variant_b ? `${reviewData.adCopy.variant_b.headline} | ${reviewData.adCopy.variant_b.body} | ${reviewData.adCopy.variant_b.cta}` : '',\n    ad_variant_c: reviewData.adCopy.variant_c ? `${reviewData.adCopy.variant_c.headline} | ${reviewData.adCopy.variant_c.body} | ${reviewData.adCopy.variant_c.cta}` : '',\n    email_1: reviewData.emails.email_1_intro ? `${reviewData.emails.email_1_intro.subject} | ${reviewData.emails.email_1_intro.body}` : '',\n    email_2: reviewData.emails.email_2_value ? `${reviewData.emails.email_2_value.subject} | ${reviewData.emails.email_2_value.body}` : '',\n    email_3: reviewData.emails.email_3_close ? `${reviewData.emails.email_3_close.subject} | ${reviewData.emails.email_3_close.body}` : '',\n    reviewer_notes: approvalData.query?.notes || approvalData.body?.notes || '',\n    ai_provider: reviewData.provider,\n    completed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3110,
+        1900
+      ],
+      "id": "4521df09-d1b7-411b-956c-6c02e1f2146a",
+      "name": "MA: Format Approved"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Handle rejection\nconst reviewData = $('Build Review Package').first().json;\nconst approvalData = $('Wait for Approval').first().json;\n\nreturn [{\n  json: {\n    product: reviewData.product,\n    goal: reviewData.goal,\n    status: 'rejected',\n    strategy_angle: reviewData.strategy.campaign_angle,\n    strategy_audience: '', strategy_tone: '', strategy_message: '',\n    ad_variant_a: '', ad_variant_b: '', ad_variant_c: '',\n    email_1: '', email_2: '', email_3: '',\n    reviewer_notes: approvalData.query?.feedback || approvalData.body?.feedback || 'Rejected without notes',\n    ai_provider: reviewData.provider,\n    completed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3110,
+        2150
+      ],
+      "id": "804e3a83-c64b-4919-a151-fd423b7c2295",
+      "name": "MA: Handle Rejection"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Rename fields to match Google Sheet column names EXACTLY\n// Sheet: product | goal | audience | budget | notes | status | strategy | ad_variants | email_sequence | approved_at | results\nconst data = $input.first().json;\nreturn [{\n  json: {\n    product: data.product,\n    goal: data.goal,\n    status: data.status,\n    strategy: `Angle: ${data.strategy_angle || ''} | Audience: ${data.strategy_audience || ''} | Tone: ${data.strategy_tone || ''} | Message: ${data.strategy_message || ''}`,\n    ad_variants: `A: ${data.ad_variant_a || 'N/A'}\\nB: ${data.ad_variant_b || 'N/A'}\\nC: ${data.ad_variant_c || 'N/A'}`,\n    email_sequence: `1: ${data.email_1 || 'N/A'}\\n2: ${data.email_2 || 'N/A'}\\n3: ${data.email_3 || 'N/A'}`,\n    approved_at: data.completed_at || new Date().toISOString(),\n    results: data.reviewer_notes || (data.status === 'approved' ? 'Campaign approved and delivered' : 'Campaign rejected')\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3330,
+        2000
+      ],
+      "id": "2fd226a3-f2db-4a74-9b42-fbc3a8ff6775",
+      "name": "MA: Rename Fields"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "sheetName": "Campaign Queue",
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "product"
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3550,
+        2000
+      ],
+      "id": "a71444d2-a0dc-43cd-ac1c-c11993fbd204",
+      "name": "MA: Update Sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "PLACEHOLDER",
+          "name": "Google Sheets Trigger account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Multi-Agent Campaign\\n3 AI agents (Strategist + Copywriter + Email Writer) with human-in-the-loop approval.\\nSwap AI: change HTTP URL + credential.",
+        "width": 500,
+        "height": 100,
+        "color": 2
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -350,
+        1500
+      ],
+      "id": "136545e7-7899-4a96-a518-973c00f2ffca",
+      "name": "MA: Header"
+    },
+    {
+      "id": "f1ee99fa-88f7-4803-843f-08bff2227746",
+      "name": "CE: Wait 2 Days",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1750,
+        880
+      ],
+      "parameters": {
+        "amount": 2,
+        "unit": "days"
+      },
+      "webhookId": "c32cefa4-10d0-48f2-8382-d43fcff485bb"
+    },
+    {
+      "id": "ee0ecb80-ecef-47db-8ee0-2d9bd882e7b8",
+      "name": "CE: Check Lead Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        880
+      ],
+      "parameters": {
+        "jsCode": "// Check if lead has been contacted / converted\n// In production: query CRM/Notion for current lead status\nconst lead = $input.first().json;\n\nconst status = lead.lead_status || 'pending';\nconst score = lead.score || 0;\nconst name = lead.name || 'Unknown';\nconst email = lead.email || '';\n\n// Only follow up if still pending (not yet converted or rejected)\nconst shouldFollowUp = status === 'pending' || status === 'hot';\n\nreturn [{\n  json: {\n    shouldFollowUp,\n    name,\n    email,\n    score,\n    status,\n    followUpReason: shouldFollowUp\n      ? 'Lead still pending after 2 days — send follow-up'\n      : `Lead status: ${status} — skip follow-up`\n  }\n}];",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "791dbe9b-d1bf-4dd8-a0da-e6906ea5aed5",
+      "name": "CE: Should Follow Up?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2250,
+        880
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "539aa4e6-56f4-426c-940f-6e11ad69de5b",
+              "leftValue": "={{ $json.shouldFollowUp }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "97a52d6e-a64e-4ab6-a30d-534e205c562f",
+      "name": "CE: Prep Follow-up Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2500,
+        800
+      ],
+      "parameters": {
+        "jsCode": "// Build personalized follow-up email\nconst lead = $input.first().json;\n\nconst subject = `Following up — ${lead.name}, let's connect`;\nconst body = `Hi ${lead.name},\n\nI wanted to follow up on your inquiry from a few days ago.\n\nWe scored your request as high-priority (score: ${lead.score}/10) and I'd love to discuss how we can help.\n\nWould you have 15 minutes this week for a quick call?\n\nBest regards,\n[Your Name]`;\n\nreturn [{\n  json: {\n    to: lead.email,\n    subject,\n    body,\n    leadName: lead.name,\n    leadScore: lead.score\n  }\n}];",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "41e129c2-dffc-43c6-a5a5-d054f0faea38",
+      "name": "CE: Send Follow-up",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2750,
+        800
+      ],
+      "parameters": {
+        "sendTo": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "PLACEHOLDER",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "id": "1c1f7042-3e9a-46d3-a14f-dc3f1fc65a8a",
+      "name": "CE: Log Follow-up",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3000,
+        800
+      ],
+      "parameters": {
+        "jsCode": "// Log follow-up action\nconst data = $input.first().json;\nconsole.log('[Follow-up Sent]', JSON.stringify({\n  to: data.to || data.leadName,\n  subject: data.subject,\n  timestamp: new Date().toISOString()\n}));\nreturn [{ json: { followUpSent: true, timestamp: new Date().toISOString() } }];",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "121129fa-1f63-4b79-8757-51a07f08a3c2",
+      "name": "CS: Blog Section",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        950,
+        -250
+      ],
+      "parameters": {
+        "content": "### Blog Pipeline\nKeyword → AI (Gemini) → WordPress draft\nSwap: change HTTP URL for OpenAI/Claude",
+        "width": 350,
+        "height": 100,
+        "color": 6
+      }
+    },
+    {
+      "id": "c92679b4-d750-491f-872c-17476a199db3",
+      "name": "CS: YouTube Section",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        950,
+        50
+      ],
+      "parameters": {
+        "content": "### YouTube Pipeline\nURL → Transcript → AI repurpose (X + LinkedIn + Blog)\nRequires: transcript service on port 8000",
+        "width": 350,
+        "height": 100,
+        "color": 5
+      }
+    },
+    {
+      "id": "b9194e68-ceb0-4716-bf01-e105e2f45e2e",
+      "name": "CS: Instagram Section",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        950,
+        250
+      ],
+      "parameters": {
+        "content": "### Instagram Pipeline\nTopic → AI caption → Unsplash image → [MOCK] publish\nSwap mock for Meta Graph API in production",
+        "width": 350,
+        "height": 100,
+        "color": 3
+      }
+    },
+    {
+      "id": "135b1c4f-2bf4-439d-a42e-3d951a442318",
+      "name": "CE: Lead Section",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        700
+      ],
+      "parameters": {
+        "content": "### Lead Classifier\nWebhook → AI score (HOT/WARM/COLD) → Notion + Gmail\nHOT leads get auto follow-up after 2 days",
+        "width": 400,
+        "height": 100,
+        "color": 1
+      }
+    },
+    {
+      "id": "2b3c832f-cc00-4fb6-9741-4d5a33f8293a",
+      "name": "CE: SMS Section",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        1100
+      ],
+      "parameters": {
+        "content": "### SMS AI Assistant\nTwilio → conversation memory → AI reply → rate limiting\nMax 20 msgs/day per phone number",
+        "width": 400,
+        "height": 100,
+        "color": 1
+      }
+    },
+    {
+      "id": "123c5384-0df3-4796-9dd6-1b10f4da151c",
+      "name": "CE: Follow-up Section",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1700,
+        700
+      ],
+      "parameters": {
+        "content": "### Follow-up Chain (HOT Leads)\nWait 2 days → Check status → Send personalized email\nNurturing pipeline for unconverted leads",
+        "width": 450,
+        "height": 90,
+        "color": 4
+      }
+    },
+    {
+      "id": "895d2f6b-ef65-4d6e-88a1-45a723cfaefc",
+      "name": "MA: Agents Section",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        1600
+      ],
+      "parameters": {
+        "content": "### 3 AI Agents (Claude tool_use)\nAgent 1: Strategist → Agent 2: Copywriter → Agent 3: Email Writer\nStructured output via tool_choice — no regex parsing",
+        "width": 500,
+        "height": 90,
+        "color": 2
+      }
+    },
+    {
+      "id": "f9b9bd5c-1e87-412b-adaa-3947d7dc0d62",
+      "name": "MA: HITL Section",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        900,
+        1600
+      ],
+      "parameters": {
+        "content": "### Human-in-the-Loop\nAll agent outputs merge → review package → webhook approval\nApprove/Reject via URL — no n8n access needed",
+        "width": 450,
+        "height": 90,
+        "color": 2
+      }
+    },
+    {
+      "id": "adacca05-5638-4976-a2c9-c5bcfc08a708",
+      "name": "Architecture Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -350,
+        -400
+      ],
+      "parameters": {
+        "content": "# AI Automation Suite — 3-in-1\n\n**Flow 1** Content Suite (blog + youtube + instagram)\n**Flow 2** Customer Engine (lead classifier + SMS assistant + follow-up)\n**Flow 3** Multi-Agent Campaign (3 agents + human approval)\n\nAll flows are **provider-agnostic**: swap Claude ↔ OpenAI ↔ Gemini by changing HTTP URL.\nParser auto-detects response format.\n\n🔗 github.com/quoctri/n8n-ai-automation-suite",
+        "width": 500,
+        "height": 220,
+        "color": 7
+      }
+    }
+  ],
+  "connections": {
+    "CS: Schedule Daily 9AM": {
+      "main": [
+        [
+          {
+            "node": "CS: Read Content Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "CS: Read Content Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: Read Content Queue": {
+      "main": [
+        [
+          {
+            "node": "CS: Find Pending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: Find Pending": {
+      "main": [
+        [
+          {
+            "node": "CS: Route by Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: Route by Type": {
+      "main": [
+        [
+          {
+            "node": "CS: Blog Prep Body",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "CS: YT Extract Video ID",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "CS: IG Prep Caption Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: Blog Prep Body": {
+      "main": [
+        [
+          {
+            "node": "CS: Blog AI Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: Blog AI Router": {
+      "main": [
+        [
+          {
+            "node": "CS: Blog Parse Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: Blog Parse Response": {
+      "main": [
+        [
+          {
+            "node": "CS: Blog WP Publish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: Blog WP Publish": {
+      "main": [
+        [
+          {
+            "node": "CS: Update Sheet Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: YT Extract Video ID": {
+      "main": [
+        [
+          {
+            "node": "CS: YT Get Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: YT Get Transcript": {
+      "main": [
+        [
+          {
+            "node": "CS: YT Set Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: YT Set Prompt": {
+      "main": [
+        [
+          {
+            "node": "CS: YT Prep Content Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: YT Prep Content Body": {
+      "main": [
+        [
+          {
+            "node": "CS: YT AI Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: YT AI Router": {
+      "main": [
+        [
+          {
+            "node": "CS: YT Parse Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: YT Parse Response": {
+      "main": [
+        [
+          {
+            "node": "CS: Update Sheet Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: IG Prep Caption Body": {
+      "main": [
+        [
+          {
+            "node": "CS: IG AI Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: IG AI Router": {
+      "main": [
+        [
+          {
+            "node": "CS: IG Parse Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: IG Parse Response": {
+      "main": [
+        [
+          {
+            "node": "CS: IG Fetch Unsplash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: IG Fetch Unsplash": {
+      "main": [
+        [
+          {
+            "node": "CS: IG Parse Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: IG Parse Image": {
+      "main": [
+        [
+          {
+            "node": "CS: IG [MOCK] Publish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: IG [MOCK] Publish": {
+      "main": [
+        [
+          {
+            "node": "CS: IG Rename Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: IG Rename Fields": {
+      "main": [
+        [
+          {
+            "node": "CS: Update Sheet Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CS: Update Sheet Status": {
+      "main": [
+        [
+          {
+            "node": "CS: Write Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Webhook": {
+      "main": [
+        [
+          {
+            "node": "CE: Input Validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Input Validation": {
+      "main": [
+        [
+          {
+            "node": "CE: Prep Classify Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: AI Classify": {
+      "main": [
+        [
+          {
+            "node": "CE: Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "CE: Route by Category",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Save to Notion": {
+      "main": [
+        [
+          {
+            "node": "CE: Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Route by Category": {
+      "main": [
+        [
+          {
+            "node": "CE: Save to Notion",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "CE: Gmail Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "CE: Save to Notion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "CE: Save to Notion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "CE: Save to Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Prep Classify Body": {
+      "main": [
+        [
+          {
+            "node": "CE: AI Classify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: SMS Received": {
+      "main": [
+        [
+          {
+            "node": "CE: Parse Incoming",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Parse Incoming": {
+      "main": [
+        [
+          {
+            "node": "CE: Fetch Conversation History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Fetch Conversation History": {
+      "main": [
+        [
+          {
+            "node": "CE: Build Context Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Build Context Prompt": {
+      "main": [
+        [
+          {
+            "node": "CE: Rate Limit Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Rate Limit Check": {
+      "main": [
+        [
+          {
+            "node": "CE: Rate Limited?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Rate Limited?": {
+      "main": [
+        [
+          {
+            "node": "CE: Send SMS Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "CE: Prep Reply Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: AI Generate Reply": {
+      "main": [
+        [
+          {
+            "node": "CE: Parse AI Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Parse AI Reply": {
+      "main": [
+        [
+          {
+            "node": "CE: Send SMS Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Send SMS Reply": {
+      "main": [
+        [
+          {
+            "node": "CE: Prepare Log Entries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Prepare Log Entries": {
+      "main": [
+        [
+          {
+            "node": "CE: Log Conversation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Prep Reply Body": {
+      "main": [
+        [
+          {
+            "node": "CE: AI Generate Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Weekly Monday 9AM": {
+      "main": [
+        [
+          {
+            "node": "MA: Read Campaign Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "MA: Read Campaign Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Read Campaign Queue": {
+      "main": [
+        [
+          {
+            "node": "MA: Find Pending Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Find Pending Brief": {
+      "main": [
+        [
+          {
+            "node": "MA: Prep Strategist Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Prep Strategist Body": {
+      "main": [
+        [
+          {
+            "node": "MA: Agent 1 - Strategist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Agent 1 - Strategist": {
+      "main": [
+        [
+          {
+            "node": "MA: Parse Strategy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Parse Strategy": {
+      "main": [
+        [
+          {
+            "node": "MA: Prep Copywriter Body",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "MA: Prep Email Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Prep Copywriter Body": {
+      "main": [
+        [
+          {
+            "node": "MA: Agent 2 - Copywriter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Agent 2 - Copywriter": {
+      "main": [
+        [
+          {
+            "node": "MA: Parse Ad Copy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Prep Email Body": {
+      "main": [
+        [
+          {
+            "node": "MA: Agent 3 - Email Writer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Agent 3 - Email Writer": {
+      "main": [
+        [
+          {
+            "node": "MA: Parse Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Parse Ad Copy": {
+      "main": [
+        [
+          {
+            "node": "MA: Merge Agent Outputs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Parse Emails": {
+      "main": [
+        [
+          {
+            "node": "MA: Merge Agent Outputs",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "MA: Merge Agent Outputs": {
+      "main": [
+        [
+          {
+            "node": "MA: Build Review Package",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Build Review Package": {
+      "main": [
+        [
+          {
+            "node": "MA: Wait for Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Wait for Approval": {
+      "main": [
+        [
+          {
+            "node": "MA: Route Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Route Decision": {
+      "main": [
+        [
+          {
+            "node": "MA: Format Approved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "MA: Handle Rejection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Format Approved": {
+      "main": [
+        [
+          {
+            "node": "MA: Rename Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Handle Rejection": {
+      "main": [
+        [
+          {
+            "node": "MA: Rename Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MA: Rename Fields": {
+      "main": [
+        [
+          {
+            "node": "MA: Update Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Gmail Alert": {
+      "main": [
+        [
+          {
+            "node": "CE: Wait 2 Days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Wait 2 Days": {
+      "main": [
+        [
+          {
+            "node": "CE: Check Lead Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Check Lead Status": {
+      "main": [
+        [
+          {
+            "node": "CE: Should Follow Up?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Should Follow Up?": {
+      "main": [
+        [
+          {
+            "node": "CE: Prep Follow-up Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "CE: Prep Follow-up Email": {
+      "main": [
+        [
+          {
+            "node": "CE: Send Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CE: Send Follow-up": {
+      "main": [
+        [
+          {
+            "node": "CE: Log Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "693e6dc3-f1fd-46d8-ae99-b7b93e0bbf28",
+  "tags": []
+}
