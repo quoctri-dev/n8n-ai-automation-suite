@@ -772,7 +772,7 @@
     },
     {
       "parameters": {
-        "sendTo": "your-email@gmail.com",
+        "sendTo": "YOUR_EMAIL@example.com",
         "subject": "=🔥 Hot Lead: {{ $json.name }} from {{ $json.company }} (Score: {{ $json.score }})",
         "emailType": "html",
         "message": "<h2>🔥 New Hot Lead Detected</h2>\n<table style=\"border-collapse:collapse; font-family:Arial,sans-serif;\">\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Name</td><td>{{ $json.name }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Email</td><td>{{ $json.email }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Company</td><td>{{ $json.company }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Score</td><td>{{ $json.score }}/10</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Summary</td><td>{{ $json.summary }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Next Action</td><td>{{ $json.suggested_action }}</td></tr>\n  <tr><td style=\"padding:4px 12px; font-weight:bold;\">Message</td><td>{{ $json.message }}</td></tr>\n</table>\n<p style=\"color:#666; font-size:12px;\">Classified by AI Lead Classifier at {{ $json.classified_at }}</p>",
